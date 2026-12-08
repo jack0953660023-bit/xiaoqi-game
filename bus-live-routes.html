@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>中和・萬華 即時公車動態（含路線）</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<style>
+:root{--bg:#fff;--fg:#1d2433;--mut:#6b7385;--line:#e1e5ee;--pri:#0a7cff;--go:#12a150;--stop:#e08a00}
+@media(prefers-color-scheme:dark){:root{--bg:#161b26;--fg:#e8ecf4;--mut:#9aa3b7;--line:#2a3142}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,"Noto Sans TC","PingFang TC",sans-serif;background:var(--bg);color:var(--fg);display:flex;height:100vh}
+#side{width:340px;max-width:42vw;display:flex;flex-direction:column;border-right:1px solid var(--line)}
+#mapwrap{flex:1;position:relative}
+#map{position:absolute;inset:0;background:#f4f1ea}
+#banner{display:none;position:absolute;z-index:1000;top:10px;left:50%;transform:translateX(-50%);max-width:88%;background:#fff3cd;color:#664d03;border:1px solid #ffda6a;border-radius:8px;padding:8px 12px;font-size:13px;line-height:1.5;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+header{padding:12px 14px;border-bottom:1px solid var(--line)}
+h1{font-size:17px;margin:0 0 6px}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px;font-size:13px}
+input[type=text],input[type=password],select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 7px;font-size:13px;width:100%}
+button{background:var(--pri);color:#fff;border:0;border-radius:6px;padding:6px 10px;font-size:13px;cursor:pointer}
+button.ghost{background:transparent;color:var(--fg);border:1px solid var(--line)}
+#stats{display:flex;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.stat{flex:1;text-align:center;border:1px solid var(--line);border-radius:8px;padding:6px}
+.stat b{display:block;font-size:20px}.stat span{font-size:11px;color:var(--mut)}
+#list{flex:1;overflow:auto}
+.item{padding:8px 14px;border-bottom:1px solid var(--line);cursor:pointer;font-size:13px;display:flex;justify-content:space-between;gap:8px}
+.item:hover{background:rgba(10,124,255,.08)}
+.item small{color:var(--mut)}
+.tag{font-size:11px;padding:1px 6px;border-radius:9px;color:#fff;white-space:nowrap;align-self:center}
+.mv{background:var(--go)}.st{background:var(--stop)}
+#msg{font-size:12px;color:var(--mut);padding:6px 14px;border-top:1px solid var(--line)}
+.busw{position:relative;width:44px;height:44px}
+.busw .hd{position:absolute;inset:0}
+.busw .hd i{position:absolute;top:0;left:50%;margin-left:-6px;border:6px solid transparent;border-top:0;border-bottom:10px solid #12a150;filter:drop-shadow(0 0 1px #fff)}
+.busw .bd{position:absolute;top:9px;left:9px;width:26px;height:26px;border-radius:50%;border:2px solid #fff;display:flex;align-items:center;justify-content:center;font-size:15px;line-height:1;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+.busw .rt{position:absolute;top:36px;left:50%;transform:translateX(-50%);background:#fff;color:#1d2433;border:2px solid #888;border-radius:4px;padding:0 4px;font-size:10px;font-weight:700;line-height:13px;white-space:nowrap}
+.medot{width:18px;height:18px;border-radius:50%;background:#1a73e8;border:3px solid #fff;animation:pulse 2s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(26,115,232,.6)}70%{box-shadow:0 0 0 14px rgba(26,115,232,0)}100%{box-shadow:0 0 0 0 rgba(26,115,232,0)}}
+.lm{background:rgba(255,255,255,.85);border:1px solid #999;border-radius:3px;color:#444;font-size:11px;padding:0 4px;box-shadow:none}
+@media(max-width:700px){body{flex-direction:column-reverse}#side{width:100%;max-width:none;height:48vh;border-right:0}}
+</style>
+</head>
+<body>
+<div id="side">
+  <header>
+    <h1>🚌 中和・萬華 即時公車動態</h1>
+    <div class="row">
+      <label><input type="checkbox" id="onlyMove" checked> 只顯示移動中</label>
+      <label><input type="checkbox" id="showRoutes" checked> 顯示路線</label>
+      <label><input type="checkbox" id="follow" checked> 跟隨我</label>
+    </div>
+    <div class="row"><button id="loc">📍 回到我的位置</button><span id="locst" style="font-size:12px;color:var(--mut)">定位中…</span></div>
+    <div class="row"><select id="district"><option value="all">兩區全部</option><option value="wanhua">萬華區</option><option value="zhonghe">中和區</option></select></div>
+    <div class="row"><input type="text" id="q" placeholder="搜尋路線／車牌（例：298、672）"></div>
+    <details style="margin-top:8px"><summary style="cursor:pointer;font-size:13px">資料來源設定（TDX）</summary>
+      <div class="row"><input type="text" id="cid" placeholder="Client ID"></div>
+      <div class="row"><input type="password" id="csec" placeholder="Client Secret"></div>
+      <div class="row"><button id="live">連線即時資料</button><button class="ghost" id="demo">示範模式</button></div>
+    </details>
+  </header>
+  <div id="stats">
+    <div class="stat"><b id="nAll">0</b><span>區內公車</span></div>
+    <div class="stat"><b id="nMove" style="color:var(--go)">0</b><span>移動中</span></div>
+    <div class="stat"><b id="nWH">0</b><span>萬華</span></div>
+    <div class="stat"><b id="nZH">0</b><span>中和</span></div>
+  </div>
+  <div id="list"></div>
+  <div id="msg">尚未連線</div>
+</div>
+<div id="mapwrap"><div id="map"></div><div id="banner"></div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const WANHUA=[[25.0515,121.4960],[25.0480,121.5070],[25.0400,121.5150],[25.0270,121.5160],[25.0200,121.5090],[25.0170,121.4970],[25.0200,121.4780],[25.0340,121.4680],[25.0470,121.4720]];
+const ZHONGHE=[[25.0170,121.4970],[25.0200,121.5090],[25.0130,121.5160],[24.9950,121.5230],[24.9780,121.5200],[24.9680,121.5000],[24.9720,121.4720],[24.9880,121.4560],[25.0050,121.4600],[25.0200,121.4780]];
+// 參考地標（概略位置，僅供沒有底圖時辨識方位）
+const LANDMARKS=[['西門站',25.0420,121.5081],['龍山寺站',25.0356,121.5000],['頂溪站',25.0116,121.5153],['永安市場站',25.0108,121.5116],['景安站',25.0026,121.5048],['南勢角站',24.9892,121.5090]];
+// 示範路線（概略示意，非真實公車路線）
+const DEMO=[
+ {n:'A線',full:'示範A 西門—龍山寺—景安—南勢角',p:[[25.0420,121.5081],[25.0356,121.5000],[25.0200,121.5030],[25.0026,121.5048],[24.9892,121.5090]]},
+ {n:'B線',full:'示範B 西門—頂溪—南勢角',p:[[25.0420,121.5081],[25.0260,121.5105],[25.0116,121.5153],[25.0108,121.5116],[24.9892,121.5090]]},
+ {n:'C線',full:'示範C 龍山寺—永安市場',p:[[25.0356,121.5000],[25.0270,121.4950],[25.0150,121.4990],[25.0120,121.5060],[25.0108,121.5116]]},
+ {n:'D線',full:'示範D 中和環線',p:[[25.0026,121.5048],[24.9990,121.4880],[24.9870,121.4800],[24.9800,121.4930],[24.9892,121.5090]]},
+ {n:'E線',full:'示範E 萬華環線',p:[[25.0356,121.5000],[25.0440,121.4990],[25.0420,121.5081],[25.0300,121.5090],[25.0290,121.5000],[25.0356,121.5000]]}];
+const BASE='https://tdx.transportdata.tw/api/basic/v2/Bus/';
+const TOKEN_URL='https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token';
+const REFRESH=10000;
+
+function inPoly(lat,lon,poly){let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const[yi,xi]=poly[i],[yj,xj]=poly[j];if((yi>lat)!==(yj>lat)&&lon<(xj-xi)*(lat-yi)/(yj-yi)+xi)c=!c}return c}
+const district=(la,lo)=>inPoly(la,lo,WANHUA)?'wanhua':inPoly(la,lo,ZHONGHE)?'zhonghe':null;
+const rcolor=n=>{let h=0;for(const c of String(n))h=(h*31+c.charCodeAt(0))%360;return`hsl(${h},72%,40%)`};
+
+// ── 地圖與底圖（開源 OpenStreetMap） ──
+const map=L.map('map').setView([25.015,121.495],14);
+const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors',maxZoom:19}).addTo(map);
+const hot=L.tileLayer('https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors, HOT',maxZoom:19});
+const carto=L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{attribution:'© OpenStreetMap, © CARTO',maxZoom:19});
+L.control.layers({'道路圖（OpenStreetMap）':osm,'道路圖（OSM 人道主義）':hot,'淡色道路圖（CARTO）':carto}).addTo(map);
+let tileOK=false,tileErr=0;
+[osm,hot,carto].forEach(l=>{
+  l.on('tileload',()=>{tileOK=true;$('banner').style.display='none'});
+  l.on('tileerror',()=>{if(!tileOK&&++tileErr>=6){const b=$('banner');b.style.display='block';
+    b.innerHTML='⚠ 街道底圖沒有載入（預覽視窗或網路會擋掉圖磚）。<br>路線與地標仍會顯示；要看街道請下載後用 <b>http://localhost</b> 或直接用瀏覽器開啟本檔。'}});
+});
+L.polygon(WANHUA,{color:'#0a7cff',weight:2,fillOpacity:.06,dashArray:'6 4'}).addTo(map).bindTooltip('萬華區（概略）',{sticky:true});
+L.polygon(ZHONGHE,{color:'#c2410c',weight:2,fillOpacity:.06,dashArray:'6 4'}).addTo(map).bindTooltip('中和區（概略）',{sticky:true});
+LANDMARKS.forEach(([n,la,lo])=>{L.circleMarker([la,lo],{radius:4,color:'#555',weight:1,fillColor:'#fff',fillOpacity:1}).addTo(map).bindTooltip(n,{permanent:true,direction:'right',offset:[6,0],className:'lm'})});
+const routeLayer=L.layerGroup().addTo(map);
+
+// ── 公車圖示與資料 ──
+function icon(az,moving,route){
+  const col=moving?'#12a150':'#e08a00';
+  return L.divIcon({className:'',iconSize:[44,44],iconAnchor:[22,22],
+    html:`<div class="busw"><div class="hd" style="transform:rotate(${az||0}deg)"><i style="border-bottom-color:${col}"></i></div><div class="bd" style="background:${col}">🚌</div><div class="rt" style="border-color:${rcolor(route)}">${route||''}</div></div>`});
+}
+const buses=new Map();let mode=null,timer=null,token=null,tokenExp=0;
+function upsert(b){
+  let rec=buses.get(b.plate);
+  if(!rec){rec={};buses.set(b.plate,rec);rec.marker=L.marker([b.lat,b.lon],{icon:icon(b.az,b.moving,b.route)}).addTo(map)}
+  rec.d=b;rec.marker.setLatLng([b.lat,b.lon]).setIcon(icon(b.az,b.moving,b.route));
+  rec.marker.bindPopup(`<b>${b.route}</b>　${b.dir===1?'返程':'去程'}<br>車牌：${b.plate}<br>時速：${b.speed} km/h<br>區域：${b.dist==='wanhua'?'萬華區':'中和區'}<br>更新：${b.time||'—'}`);
+}
+function render(){
+  const f=$('district').value,q=$('q').value.trim().toLowerCase(),om=$('onlyMove').checked;
+  let all=0,mv=0,wh=0,zh=0;const rows=[];
+  for(const[plate,rec]of buses){
+    const b=rec.d,show=(f==='all'||b.dist===f)&&(!om||b.moving)&&(!q||(b.route+plate).toLowerCase().includes(q));
+    if(b.dist==='wanhua')wh++;else zh++;all++;if(b.moving)mv++;
+    if(show){if(!map.hasLayer(rec.marker))rec.marker.addTo(map);rows.push(rec)}else map.removeLayer(rec.marker);
+  }
+  $('nAll').textContent=all;$('nMove').textContent=mv;$('nWH').textContent=wh;$('nZH').textContent=zh;
+  rows.sort((a,b)=>a.d.route.localeCompare(b.d.route,'zh-Hant',{numeric:true}));
+  $('list').innerHTML=rows.slice(0,200).map(r=>`<div class="item" data-p="${r.d.plate}"><div><b style="color:${rcolor(r.d.route)}">${r.d.route}</b> <small>${r.d.plate}</small><br><small>${r.d.dist==='wanhua'?'萬華':'中和'}・${r.d.speed} km/h</small></div><span class="tag ${r.d.moving?'mv':'st'}">${r.d.moving?'移動中':'停等'}</span></div>`).join('')||'<div class="item">目前沒有符合條件的公車</div>';
+}
+$('list').onclick=e=>{const it=e.target.closest('.item');if(!it)return;const r=buses.get(it.dataset.p);if(r){$('follow').checked=false;follow=false;map.setView(r.marker.getLatLng(),16);r.marker.openPopup()}};
+['district','q','onlyMove'].forEach(id=>$(id).addEventListener('input',render));
+$('showRoutes').addEventListener('input',e=>{e.target.checked?map.addLayer(routeLayer):map.removeLayer(routeLayer)});
+function clearAll(){for(const r of buses.values())map.removeLayer(r.marker);buses.clear();routeLayer.clearLayers();shapeCache.clear()}
+
+// ── 路線勾勒 ──
+const shapeCache=new Map();
+function drawLine(pts,route,full){L.polyline(pts,{color:rcolor(route),weight:5,opacity:.65,lineCap:'round',lineJoin:'round'}).addTo(routeLayer).bindTooltip(full||route,{sticky:true})}
+async function ensureShape(city,route,t){
+  const k=city+'|'+route;if(shapeCache.has(k))return;shapeCache.set(k,1);
+  try{
+    const r=await fetch(`${BASE}Shape/City/${city}/${encodeURIComponent(route)}?$format=JSON`,{headers:{Authorization:'Bearer '+t}});
+    if(!r.ok)return;
+    for(const s of await r.json()){
+      const m=/\(([^)]+)\)/.exec(s.Geometry||'');if(!m)continue;
+      const pts=m[1].split(',').map(p=>{const[lo,la]=p.trim().split(/\s+/).map(Number);return[la,lo]});
+      drawLine(pts,route,route+(s.Direction===1?'（返程）':'（去程）'));
+    }
+  }catch(e){}
+}
+
+// ── TDX 即時資料 ──
+async function getToken(){
+  if(token&&Date.now()<tokenExp)return token;
+  const r=await fetch(TOKEN_URL,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({grant_type:'client_credentials',client_id:$('cid').value.trim(),client_secret:$('csec').value.trim()})});
+  if(!r.ok)throw new Error('取得 Token 失敗（'+r.status+'），請檢查 Client ID／Secret');
+  const j=await r.json();token=j.access_token;tokenExp=Date.now()+(j.expires_in-300)*1000;return token;
+}
+async function pullLive(){
+  try{
+    const t=await getToken(),out=[];
+    for(const city of['Taipei','NewTaipei']){
+      const r=await fetch(`${BASE}RealTimeByFrequency/City/${city}?$spatialFilter=nearby(25.0,121.495,6500)&$format=JSON`,{headers:{Authorization:'Bearer '+t}});
+      if(!r.ok)throw new Error(city+' 資料取得失敗（'+r.status+'）');
+      for(const x of await r.json()){x._city=city;out.push(x)}
+    }
+    const seen=new Set(),need=[];
+    for(const x of out){
+      const p=x.BusPosition;if(!p||!x.PlateNumb||x.PlateNumb==='-1')continue;
+      const lat=p.PositionLat,lon=p.PositionLon,dist=district(lat,lon);if(!dist)continue;
+      const speed=Math.round(x.Speed||0),ok=(x.BusStatus===0||x.BusStatus===undefined)&&x.DutyStatus!==2,route=x.RouteName?.Zh_tw||x.RouteID;
+      upsert({plate:x.PlateNumb,route,dir:x.Direction,lat,lon,az:x.Azimuth,speed,moving:ok&&speed>0,dist,time:(x.GPSTime||x.UpdateTime||'').replace('T',' ').slice(0,19)});
+      seen.add(x.PlateNumb);need.push([x._city,route]);
+    }
+    for(const[k,rec]of buses)if(!seen.has(k)){map.removeLayer(rec.marker);buses.delete(k)}
+    $('msg').textContent=`即時資料｜${seen.size} 輛｜更新於 ${new Date().toLocaleTimeString('zh-TW')}（每 ${REFRESH/1000} 秒）`;
+    render();
+    for(const[c,rt]of need)await ensureShape(c,rt,t);
+  }catch(e){$('msg').textContent='⚠ '+e.message+'（若為跨網域限制，請用 http://localhost 開啟本檔）'}
+}
+
+// ── 示範模式：公車沿「勾勒出的路線」往返行駛 ──
+const mdist=(a,b)=>Math.hypot((b[0]-a[0])*111000,(b[1]-a[1])*111000*Math.cos(a[0]*Math.PI/180));
+DEMO.forEach(r=>{r.cum=[0];for(let i=1;i<r.p.length;i++)r.cum.push(r.cum[i-1]+mdist(r.p[i-1],r.p[i]));r.total=r.cum[r.cum.length-1]});
+function along(r,s){
+  let i=1;while(i<r.cum.length-1&&r.cum[i]<s)i++;
+  const a=r.p[i-1],b=r.p[i],f=Math.min(1,Math.max(0,(s-r.cum[i-1])/(r.cum[i]-r.cum[i-1]||1)));
+  const lat=a[0]+(b[0]-a[0])*f,lon=a[1]+(b[1]-a[1])*f;
+  return{lat,lon,az:(Math.atan2((b[1]-a[1])*Math.cos(a[0]*Math.PI/180),b[0]-a[0])*180/Math.PI+360)%360};
+}
+function seedDemo(){
+  DEMO.forEach(r=>drawLine(r.p,r.n,r.full));
+  for(let i=0;i<30;i++){
+    const r=DEMO[i%DEMO.length],id='DEMO-'+(100+i);
+    const st={ri:i%DEMO.length,s:Math.random()*r.total,dir:Math.random()<.5?1:-1,v:Math.random()<.2?0:3+Math.random()*9};
+    const g=along(r,st.s),d=district(g.lat,g.lon)||(g.lat>25.017?'wanhua':'zhonghe');
+    upsert({plate:id,route:r.n,dir:st.dir>0?0:1,lat:g.lat,lon:g.lon,az:g.az,speed:0,moving:true,dist:d,time:''});
+    buses.get(id).st=st;
+  }
+}
+function tickDemo(){
+  const dt=2;
+  for(const rec of buses.values()){
+    const st=rec.st,r=DEMO[st.ri];
+    if(Math.random()<.06)st.v=Math.random()<.25?0:3+Math.random()*9;
+    st.s+=st.dir*st.v*dt;
+    if(st.s>=r.total){st.s=r.total;st.dir=-1}else if(st.s<=0){st.s=0;st.dir=1}
+    const g=along(r,st.s),az=st.dir>0?g.az:(g.az+180)%360,d=district(g.lat,g.lon)||(g.lat>25.017?'wanhua':'zhonghe');
+    upsert({...rec.d,lat:g.lat,lon:g.lon,az,dir:st.dir>0?0:1,speed:Math.round(st.v*3.6),moving:st.v>0,dist:d,time:new Date().toLocaleTimeString('zh-TW')});
+  }
+  $('msg').textContent=`示範模式（路線為示意，資料為模擬）｜${buses.size} 輛｜${new Date().toLocaleTimeString('zh-TW')}`;
+  render();
+}
+function start(m){
+  clearInterval(timer);mode=m;clearAll();
+  if(m==='demo'){seedDemo();tickDemo();timer=setInterval(tickDemo,2000)}
+  else{localStorage.setItem('tdx',JSON.stringify([$('cid').value,$('csec').value]));pullLive();timer=setInterval(pullLive,REFRESH)}
+}
+$('demo').onclick=()=>start('demo');
+$('live').onclick=()=>{if(!$('cid').value||!$('csec').value){$('msg').textContent='請先輸入 TDX Client ID／Secret';return}start('live')};
+try{const s=JSON.parse(localStorage.getItem('tdx')||'null');if(s){$('cid').value=s[0];$('csec').value=s[1]}}catch(e){}
+start('demo');
+
+// ── 自身定位（即時追蹤） ──
+let me=null,acc=null,follow=true,firstFix=true,watching=false;
+const meIcon=L.divIcon({className:'',iconSize:[18,18],iconAnchor:[9,9],html:'<div class="medot"></div>'});
+$('follow').addEventListener('input',e=>{follow=e.target.checked;if(follow&&me)map.panTo(me.getLatLng())});
+map.on('dragstart',()=>{follow=false;$('follow').checked=false});
+$('loc').onclick=()=>{if(me){follow=true;$('follow').checked=true;map.setView(me.getLatLng(),Math.max(map.getZoom(),16))}else locate()};
+function locate(){
+  if(!navigator.geolocation){$('locst').textContent='此瀏覽器不支援定位';return}
+  if(watching)return;watching=true;
+  navigator.geolocation.watchPosition(pos=>{
+    const ll=[pos.coords.latitude,pos.coords.longitude],r=pos.coords.accuracy;
+    if(!me){acc=L.circle(ll,{radius:r,color:'#1a73e8',weight:1,fillOpacity:.12}).addTo(map);me=L.marker(ll,{icon:meIcon,zIndexOffset:2000}).addTo(map).bindTooltip('我的位置')}
+    else{me.setLatLng(ll);acc.setLatLng(ll);acc.setRadius(r)}
+    let note='定位中・誤差約 '+Math.round(r)+' 公尺';
+    if(firstFix){
+      firstFix=false;
+      if(ll[0]>24.95&&ll[0]<25.08&&ll[1]>121.43&&ll[1]<121.56)map.setView(ll,16);
+      else{follow=false;$('follow').checked=false;note+='（不在中和／萬華範圍，地圖未移動）'}
+    }else if(follow)map.panTo(ll);
+    $('locst').textContent=note;
+  },err=>{watching=false;$('locst').textContent=err.code===1?'未允許定位權限（請在瀏覽器允許）':'無法取得定位（需用 https 或 localhost 開啟）'},
+  {enableHighAccuracy:true,maximumAge:2000,timeout:20000});
+}
+locate();
+</script>
+</body>
+</html>
